@@ -2,7 +2,10 @@ import asyncio
 import base64
 import json
 import os
+import shutil
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 from google.auth.transport.requests import Request
@@ -12,7 +15,6 @@ from googleapiclient.http import MediaFileUpload
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 ALLOWED_USER_ID = int(os.environ.get("ALLOWED_USER_ID", "0"))
-CLIENT_SECRET_JSON = os.environ["CLIENT_SECRET_JSON"]
 PRIVACY_STATUS = "public"
 CHUNK_SIZE = 5 * 1024 * 1024
 
@@ -32,6 +34,22 @@ https://t.me/KazeMainChannel
 
 INQUIRIES / BUY CODM MOD
 https://t.me/KAZEHAYAMODZ"""
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    def log_message(self, format, *args):
+        pass
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", "10000"))
+    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def read_text_file(path, default=""):
@@ -78,12 +96,25 @@ def make_bar(pct, bar_len=20):
     return "█" * filled + "░" * (bar_len - filled)
 
 
-async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.effective_user.id
+def cleanup_pending(context: ContextTypes.DEFAULT_TYPE):
+    pending = context.user_data.pop("pending_upload", None)
+    if pending and pending.get("tmpdir") and os.path.exists(pending["tmpdir"]):
+        shutil.rmtree(pending["tmpdir"], ignore_errors=True)
+
+
+async def is_authorized(update: Update) -> bool:
+    user_id = update.effective_user.id if update.effective_user else 0
     if ALLOWED_USER_ID and user_id != ALLOWED_USER_ID:
         await update.message.reply_text("Unauthorized.")
+        return False
+    return True
+
+
+async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_authorized(update):
         return
 
+    cleanup_pending(context)
     context.user_data.pop("selected_account", None)
     text = (
         "Hello Kaze Welcome to your YouTube Video uploader bot.\n\n"
@@ -96,31 +127,10 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(text)
 
 
-async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    choice = (update.message.text or "").strip()
-    if choice in ACCOUNTS:
-        acc = ACCOUNTS[choice]
-        context.user_data["selected_account"] = choice
-        await update.message.reply_text(
-            f"Selected: {acc['email']}\n\nPlease send a video to upload."
-        )
-    else:
-        await update.message.reply_text("I-type ang 1, 2, o 3 (o mag /start ulit).")
-
-
-async def video_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    choice = context.user_data.get("selected_account")
-    if choice not in ACCOUNTS:
-        await update.message.reply_text("Pumili muna ng account (1-3) via /start.")
-        return
-
-    acc = ACCOUNTS[choice]
-    tg_file = update.message.video or update.message.document
-    if not tg_file:
-        await update.message.reply_text("Mag-send ng video file.")
-        return
-
+async def perform_upload(update: Update, context: ContextTypes.DEFAULT_TYPE, pending: dict, thumb_path: str | None):
+    acc = ACCOUNTS[pending["choice"]]
     base_dir = os.path.join("accounts", acc["key"])
+
     caption_raw = read_text_file(os.path.join(base_dir, "Caption.txt"), default="CODM Gameplay")
     title = caption_raw.splitlines()[0].strip()[:100]
     description = read_text_file(
@@ -133,20 +143,18 @@ async def video_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
     status_msg = await update.message.reply_text(
-        f"Downloading video for {acc['email']}...\n[{make_bar(0)}] 0.0%"
+        f"Uploading to {acc['email']}...\n"
+        f"Title: {title}\n"
+        f"[{make_bar(0)}] 0.0%"
     )
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        video_path = os.path.join(tmpdir, tg_file.file_name or "upload.mp4")
-        file_obj = await tg_file.get_file()
-        await file_obj.download_to_drive(custom_path=video_path)
-
+    try:
         youtube = get_youtube_service(acc)
         body = {
             "snippet": {"title": title, "description": description, "categoryId": "20"},
             "status": {"privacyStatus": PRIVACY_STATUS},
         }
-        media = MediaFileUpload(video_path, chunksize=CHUNK_SIZE, resumable=True)
+        media = MediaFileUpload(pending["video_path"], chunksize=CHUNK_SIZE, resumable=True)
         request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
 
         loop = asyncio.get_running_loop()
@@ -169,6 +177,23 @@ async def video_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         pass
 
         video_id = response["id"]
+
+        thumb_status = "Skipped"
+        if thumb_path and os.path.exists(thumb_path):
+            try:
+                await loop.run_in_executor(
+                    None,
+                    lambda: youtube.thumbnails()
+                    .set(
+                        videoId=video_id,
+                        media_body=MediaFileUpload(thumb_path, resumable=True),
+                    )
+                    .execute(),
+                )
+                thumb_status = "Uploaded"
+            except Exception as e:
+                thumb_status = f"Failed ({e})"
+
         comment_status = "Posted"
         try:
             await loop.run_in_executor(
@@ -192,32 +217,110 @@ async def video_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Done!\n"
             f"Account: {acc['email']}\n"
             f"Link: https://youtu.be/{video_id}\n"
+            f"Thumbnail: {thumb_status}\n"
             f"Auto comment: {comment_status}"
         )
-
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
-
-
-class HealthHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"OK")
-
-    def log_message(self, format, *args):
-        pass
+    finally:
+        cleanup_pending(context)
 
 
-def start_health_server():
-    port = int(os.environ.get("PORT", "10000"))
-    server = HTTPServer(("0.0.0.0", port), HealthHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    
-import asyncio
+async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_authorized(update):
+        return
+
+    choice_or_ans = (update.message.text or "").strip()
+    pending = context.user_data.get("pending_upload")
+
+    # Step 1: Naghihintay ng Y / n para sa thumbnail
+    if pending and pending.get("state") == "ask_thumb":
+        ans = choice_or_ans.lower()
+        if ans == "y":
+            pending["state"] = "wait_thumb"
+            await update.message.reply_text("Please send your thumbnails")
+        elif ans == "n":
+            pending["state"] = "uploading"
+            await perform_upload(update, context, pending, thumb_path=None)
+        else:
+            await update.message.reply_text("Type Y or n only.\n\nDo you want to add thumbnails? Y/n")
+        return
+
+    # Step 2: Pumipili ng account (1-3)
+    if choice_or_ans in ACCOUNTS:
+        acc = ACCOUNTS[choice_or_ans]
+        context.user_data["selected_account"] = choice_or_ans
+        await update.message.reply_text(
+            f"Selected: {acc['email']}\n\nPlease send a video to upload."
+        )
+    else:
+        await update.message.reply_text("I-type ang 1, 2, o 3 (o mag /start ulit).")
+
+
+async def video_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_authorized(update):
+        return
+
+    choice = context.user_data.get("selected_account")
+    if choice not in ACCOUNTS:
+        await update.message.reply_text("Pumili muna ng account (1-3) via /start.")
+        return
+
+    tg_file = update.message.video or update.message.document
+    if not tg_file:
+        await update.message.reply_text("Mag-send ng video file.")
+        return
+
+    cleanup_pending(context)
+
+    acc = ACCOUNTS[choice]
+    status_msg = await update.message.reply_text(f"Downloading video for {acc['email']}...")
+
+    tmpdir = tempfile.mkdtemp(prefix="yt_bot_")
+    video_path = os.path.join(tmpdir, tg_file.file_name or "upload.mp4")
+    file_obj = await tg_file.get_file()
+    await file_obj.download_to_drive(custom_path=video_path)
+
+    context.user_data["pending_upload"] = {
+        "choice": choice,
+        "tmpdir": tmpdir,
+        "video_path": video_path,
+        "state": "ask_thumb",
+    }
+
+    await status_msg.edit_text("Do you want to add thumbnails? Y/n")
+
+
+async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_authorized(update):
+        return
+
+    pending = context.user_data.get("pending_upload")
+    if not pending or pending.get("state") != "wait_thumb":
+        await update.message.reply_text("Mag-send muna ng video at piliin ang Y sa thumbnail prompt.")
+        return
+
+    thumb_path = None
+    if update.message.photo:
+        best_photo = update.message.photo[-1]
+        thumb_path = os.path.join(pending["tmpdir"], "thumbnail.jpg")
+        photo_file = await best_photo.get_file()
+        await photo_file.download_to_drive(custom_path=thumb_path)
+    elif update.message.document and (update.message.document.mime_type or "").startswith("image/"):
+        doc = update.message.document
+        ext = os.path.splitext(doc.file_name or "thumbnail.jpg")[1] or ".jpg"
+        thumb_path = os.path.join(pending["tmpdir"], f"thumbnail{ext}")
+        doc_file = await doc.get_file()
+        await doc_file.download_to_drive(custom_path=thumb_path)
+    else:
+        await update.message.reply_text("Mag-send ng image file para sa thumbnail.")
+        return
+
+    pending["state"] = "uploading"
+    await perform_upload(update, context, pending, thumb_path=thumb_path)
 
 
 def main():
+    start_health_server()
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
@@ -225,7 +328,9 @@ def main():
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_handler))
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, video_handler))
+    app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, photo_handler))
     app.run_polling()
+
 
 if __name__ == "__main__":
     main()
