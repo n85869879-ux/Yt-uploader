@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaze YT Neon Uploader</title>
+  <style>
+    :root {
+      --bg: #070913;
+      --card: #0e1326;
+      --cyan: #00f5ff;
+      --pink: #ff2bd6;
+      --green: #00ff9c;
+      --text: #eaf6ff;
+      --muted: #8fa3c7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 15% 15%, rgba(0, 245, 255, 0.16), transparent 40%),
+        radial-gradient(circle at 85% 80%, rgba(255, 43, 214, 0.18), transparent 42%),
+        var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: rgba(14, 19, 38, 0.92);
+      border: 1px solid rgba(0, 245, 255, 0.45);
+      border-radius: 18px;
+      padding: 24px;
+      box-shadow:
+        0 0 22px rgba(0, 245, 255, 0.22),
+        0 0 40px rgba(255, 43, 214, 0.12);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.45rem;
+      letter-spacing: 0.6px;
+      color: var(--cyan);
+      text-shadow: 0 0 12px rgba(0, 245, 255, 0.65);
+    }
+    .sub {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    label {
+      display: block;
+      margin: 14px 0 6px;
+      font-size: 0.85rem;
+      color: var(--cyan);
+      font-weight: 600;
+    }
+    input[type="password"], input[type="file"], select {
+      width: 100%;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(0, 245, 255, 0.35);
+      background: #080c1c;
+      color: var(--text);
+      outline: none;
+    }
+    .acc-grid {
+      display: grid;
+      gap: 8px;
+    }
+    .acc-btn {
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(143, 163, 199, 0.35);
+      background: #080c1c;
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      transition: 0.2s;
+      font-size: 0.9rem;
+    }
+    .acc-btn.active {
+      border-color: var(--cyan);
+      box-shadow: 0 0 14px rgba(0, 245, 255, 0.45);
+      color: var(--cyan);
+    }
+    .choice-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .neon-btn {
+      flex: 1;
+      padding: 12px;
+      border-radius: 10px;
+      border: none;
+      font-weight: 700;
+      cursor: pointer;
+      transition: 0.2s;
+      letter-spacing: 0.4px;
+    }
+    .btn-cyan {
+      background: var(--cyan);
+      color: #050811;
+      box-shadow: 0 0 16px rgba(0, 245, 255, 0.55);
+    }
+    .btn-pink {
+      background: var(--pink);
+      color: #fff;
+      box-shadow: 0 0 16px rgba(255, 43, 214, 0.55);
+    }
+    .btn-upload {
+      width: 100%;
+      margin-top: 18px;
+      background: linear-gradient(90deg, var(--cyan), var(--pink));
+      color: #050811;
+      box-shadow: 0 0 20px rgba(0, 245, 255, 0.45);
+    }
+    .hidden { display: none; }
+    .progress-wrap {
+      margin-top: 18px;
+      background: #060916;
+      border: 1px solid rgba(0, 245, 255, 0.35);
+      border-radius: 999px;
+      height: 18px;
+      overflow: hidden;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--cyan), var(--green));
+      box-shadow: 0 0 12px var(--cyan);
+      transition: width 0.2s ease;
+    }
+    .status {
+      margin-top: 10px;
+      font-size: 0.88rem;
+      color: var(--text);
+      line-height: 1.5;
+      word-break: break-word;
+    }
+    .status a { color: var(--green); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>KAZE YT UPLOADER</h1>
+    <p class="sub">Direct browser upload — walang 20 MB limit.</p>
+
+    <label for="password">Access Password</label>
+    <input id="password" type="password" placeholder="Ilagay ang APP_PASSWORD" />
+
+    <label>1. Pumili ng YouTube Account</label>
+    <div class="acc-grid">
+      {% for id, acc in accounts.items() %}
+      <button type="button" class="acc-btn {% if loop.first %}active{% endif %}" data-acc="{{ id }}">
+        {{ id }}. {{ acc.email }}
+      </button>
+      {% endfor %}
+    </div>
+
+    <label for="videoInput">2. Piliin ang Video File</label>
+    <input id="videoInput" type="file" accept="video/*" />
+
+    <div id="thumbPromptBox" class="hidden">
+      <label>3. Do you want to add thumbnails?</label>
+      <div class="choice-row">
+        <button type="button" id="btnThumbYes" class="neon-btn btn-cyan">Yes (Add)</button>
+        <button type="button" id="btnThumbNo" class="neon-btn btn-pink">No (Skip)</button>
+      </div>
+    </div>
+
+    <div id="thumbFileBox" class="hidden">
+      <label for="thumbInput">Piliin ang Thumbnail Image</label>
+      <input id="thumbInput" type="file" accept="image/*" />
+      <button type="button" id="btnStartUpload" class="neon-btn btn-upload">UPLOAD TO YOUTUBE</button>
+    </div>
+
+    <div id="progressSection" class="hidden">
+      <div class="progress-wrap">
+        <div id="progressBar" class="progress-bar"></div>
+      </div>
+      <div id="statusText" class="status">Ready...</div>
+    </div>
+  </div>
+
+  <script>
+    let selectedAccount = "1";
+    let wantThumb = false;
+
+    const accButtons = document.querySelectorAll(".acc-btn");
+    const videoInput = document.getElementById("videoInput");
+    const thumbPromptBox = document.getElementById("thumbPromptBox");
+    const thumbFileBox = document.getElementById("thumbFileBox");
+    const thumbInput = document.getElementById("thumbInput");
+    const progressSection = document.getElementById("progressSection");
+    const progressBar = document.getElementById("progressBar");
+    const statusText = document.getElementById("statusText");
+
+    accButtons.forEach(btn => {
+      btn.addEventListener("click", () => {
+        accButtons.forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        selectedAccount = btn.dataset.acc;
+      });
+    });
+
+    videoInput.addEventListener("change", () => {
+      if (videoInput.files.length > 0) {
+        thumbPromptBox.classList.remove("hidden");
+        thumbFileBox.classList.add("hidden");
+      }
+    });
+
+    document.getElementById("btnThumbYes").addEventListener("click", () => {
+      wantThumb = true;
+      thumbFileBox.classList.remove("hidden");
+    });
+
+    document.getElementById("btnThumbNo").addEventListener("click", () => {
+      wantThumb = false;
+      thumbFileBox.classList.add("hidden");
+      startUpload();
+    });
+
+    document.getElementById("btnStartUpload").addEventListener("click", () => {
+      if (!thumbInput.files.length) {
+        alert("Pumili muna ng thumbnail image.");
+        return;
+      }
+      startUpload();
+    });
+
+    function startUpload() {
+      const videoFile = videoInput.files[0];
+      if (!videoFile) {
+        alert("Pumili muna ng video file.");
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("password", document.getElementById("password").value);
+      formData.append("account", selectedAccount);
+      formData.append("video", videoFile);
+      formData.append("add_thumbnail", wantThumb ? "yes" : "no");
+      if (wantThumb && thumbInput.files[0]) {
+        formData.append("thumbnail", thumbInput.files[0]);
+      }
+
+      progressSection.classList.remove("hidden");
+      progressBar.style.width = "0%";
+      statusText.innerText = "Uploading video to server... 0%";
+
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/upload", true);
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const pct = Math.round((e.loaded / e.total) * 100);
+          progressBar.style.width = pct + "%";
+          statusText.innerText = pct < 100
+            ? `Uploading video... ${pct}%`
+            : "Processing & publishing to YouTube...";
+        }
+      };
+
+      xhr.onload = () => {
+        try {
+          const res = JSON.parse(xhr.responseText);
+          if (xhr.status >= 200 && xhr.status < 300 && res.ok) {
+            progressBar.style.width = "100%";
+            statusText.innerHTML =
+              `<strong>Done!</strong><br>` +
+              `Account: ${res.account}<br>` +
+              `Title: ${res.title}<br>` +
+              `Link: <a href="${res.link}" target="_blank">${res.link}</a><br>` +
+              `Thumbnail: ${res.thumbnail}<br>` +
+              `Auto comment: ${res.comment}`;
+          } else {
+            statusText.innerText = "Error: " + (res.error || "Upload failed");
+          }
+        } catch {
+          statusText.innerText = "Unexpected server response.";
+        }
+      };
+
+      xhr.onerror = () => {
+        statusText.innerText = "Network error habang nag-u-upload.";
+      };
+
+      xhr.send(formData);
+    }
+  </script>
+</body>
+</html>
